@@ -7,7 +7,12 @@ import type {
   StreamItemLiveType,
   StreamItemType,
 } from '@/components/listStream/types/streamItemType'
-import { isOfflineStream, isOnlineStream } from '@/components/listStream/types/streamItemType'
+import {
+  countLiveChannels,
+  isOfflineStream,
+  isOnlineStream,
+  streamItemKey,
+} from '@/components/listStream/types/streamItemType'
 import { debounce, uniqBy } from 'lodash'
 import useStreamOrder from '@/composables/useStreamOrder'
 import emitter from '@/events'
@@ -72,11 +77,7 @@ watch(
 
 const { sortStreams } = useStreamOrder(filter)
 const itemsFiltered = computed(() =>
-  sortStreams(
-    uniqBy([...onlines.value, ...upcomings.value, ...offlines.value], (value) => `${value.type}:${value.id}`).filter(
-      filterItem
-    )
-  )
+  sortStreams(uniqBy([...onlines.value, ...upcomings.value, ...offlines.value], streamItemKey).filter(filterItem))
 )
 const showOfflinesComp = computed(
   () =>
@@ -205,7 +206,7 @@ async function fetchData(force?: boolean) {
     // Counts the lives of every account, like the background does
     const message: BackgroundMessageType = {
       type: 'setCountBadge',
-      count: onlines.value.length,
+      count: countLiveChannels(onlines.value),
     }
     void browser.runtime.sendMessage(message)
   } finally {

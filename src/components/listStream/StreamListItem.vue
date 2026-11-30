@@ -4,7 +4,7 @@ import type {
   StreamItemLiveType,
   StreamItemType,
 } from '@/components/listStream/types/streamItemType'
-import { isOfflineStream, isStream } from '@/components/listStream/types/streamItemType'
+import { isOfflineStream, isSameStreamItem, isStream } from '@/components/listStream/types/streamItemType'
 import { useI18n } from 'vue-i18n'
 import useMoment from '@/plugins/moment/useMoment'
 import useSystemStore from '@/store/system/useSystemStore'
@@ -107,10 +107,6 @@ const upcomingText = computed(() => {
   if (item.value.status !== 'upcoming') return ''
   return t('streamList.upcoming', { time: moment.value(item.value.scheduledAt.valueOf()).from(system.timer) })
 })
-
-function equals(a: StreamItemType, b: StreamItemType) {
-  return a.type === b.type && a.id === b.id
-}
 
 function formatStreamDuration(value: StreamItemType) {
   if (value.status === 'online' && value.startedAt)
@@ -343,8 +339,8 @@ function notificationCategoryHasStreams(item: StreamItemLiveOnlineType): boolean
               </template>
               <template v-if="itemIntersected" #default>
                 <v-menu
-                  v-if="isLiveType(item) && !!menuShow && equals(menuShow, item)"
-                  :model-value="!!menuShow && equals(menuShow, item)"
+                  v-if="isLiveType(item) && !!menuShow && isSameStreamItem(menuShow, item)"
+                  :model-value="!!menuShow && isSameStreamItem(menuShow, item)"
                   :target="[menu.x, menu.y]"
                   @close="closeMenu()"
                   @update:model-value="closeMenu"

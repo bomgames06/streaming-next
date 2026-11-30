@@ -3,6 +3,7 @@ import type { Browser } from 'wxt/browser'
 import { STORAGE_KEY_ACCOUNTS } from '@/types/syncStorageKeysTypes'
 import type { AccountDataStore, AccountStore } from '@/store/system/types/systemStoreType'
 import type { StreamItemLiveOnlineType } from '@/components/listStream/types/streamItemType'
+import { countLiveChannels } from '@/components/listStream/types/streamItemType'
 import countHandler, { registerCountHandler } from '@/background/handlers/countHandler'
 import type { BackgroundMessageType } from '@/background/types/backgroundMessageType'
 import notificationHandler, {
@@ -134,7 +135,7 @@ async function fetchStreams(alarm?: Browser.alarms.Alarm): Promise<void> {
     if (youtube) onlines.push(...youtube.onlines)
     if (kick) onlines.push(...kick.onlines)
 
-    await countHandler(accounts, onlines.length)
+    await countHandler(accounts, countLiveChannels(onlines))
     const youtubeData = youtube && { streams: youtube.streams }
     if (kick) await notificationHandler(onlines, youtubeData, { streams: kick.streams })
     else if (youtubeData) await notificationHandler(onlines, youtubeData)
@@ -143,7 +144,7 @@ async function fetchStreams(alarm?: Browser.alarms.Alarm): Promise<void> {
     if (accounts.twitch && isUnauthorized(e)) {
       rejectToken(accounts.twitch)
       await browser.storage.sync.set({ [STORAGE_KEY_ACCOUNTS]: accounts })
-      await countHandler(accounts, onlines.length)
+      await countHandler(accounts, countLiveChannels(onlines))
     }
   } finally {
     isFetching = false

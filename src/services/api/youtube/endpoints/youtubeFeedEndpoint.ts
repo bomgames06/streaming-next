@@ -4,15 +4,28 @@ import type { YoutubeFeedType } from '@/services/api/youtube/types/youtubeApiTyp
 // A feed that hangs must not hold the lives of the other channels
 const FEED_TIMEOUT = 25 * 1000
 
-// Public RSS feed with the last 15 videos of a channel, it costs no API quota but needs the youtube.com host permission
+// Public RSS feeds with the last 15 videos, they cost no API quota but need the youtube.com host permission
 export default class YoutubeFeedEndpoint extends AxiosBase {
   constructor() {
     super(import.meta.env.VITE_APP_FEED_YOUTUBE_URL)
   }
 
   async videos(channelId: string): Promise<YoutubeFeedType> {
+    return this.feed(channelId, { channel_id: channelId })
+  }
+
+  /**
+   * Lives of the channel, from its automatic "UULV" playlist. Lives are published when they are scheduled, often more
+   * than a week before, and 24/7 lives are older still, so they are soon pushed out of the videos feed.
+   * Rejected with 404 when the channel never had a live.
+   */
+  async lives(channelId: string): Promise<YoutubeFeedType> {
+    return this.feed(channelId, { playlist_id: `UULV${channelId.replace(/^UC/, '')}` })
+  }
+
+  private async feed(channelId: string, params: Record<string, string>): Promise<YoutubeFeedType> {
     const response = await this.axios({ responseType: 'text', timeout: FEED_TIMEOUT }).get<string>('/videos.xml', {
-      params: { channel_id: channelId },
+      params,
     })
 
     // Parsed with regex because the background service worker has no DOMParser

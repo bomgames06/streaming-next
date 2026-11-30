@@ -1,4 +1,5 @@
 import type { StreamItemLiveOnlineType, StreamItemLiveStreamType } from '@/components/listStream/types/streamItemType'
+import { countLiveChannels } from '@/components/listStream/types/streamItemType'
 import { browser } from 'wxt/browser'
 import type { Browser } from 'wxt/browser'
 import type { StorageSyncTypes } from '@/types/syncStorageKeysTypes'
@@ -114,7 +115,7 @@ export default async function notificationHandler(
         if (isAxiosError(e) && e.response?.status === HttpStatusCode.Unauthorized) {
           accounts.twitch!.invalid = true
           await browser.storage.sync.set({ [STORAGE_KEY_ACCOUNTS]: accounts })
-          await countHandler(accounts, onlines.length)
+          await countHandler(accounts, countLiveChannels(onlines))
 
           const message: FetchAccountsApplicationMessageType = { type: 'fetchAccounts' }
           // The popup may be closed, so there may be no receiver for this message

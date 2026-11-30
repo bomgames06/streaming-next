@@ -10,6 +10,7 @@ import type {
 import moment from 'moment'
 import { orderBy, pickBy, uniq, uniqBy } from 'lodash'
 import { withLock } from '@/utils/util'
+import { HttpStatusCode, isAxiosError } from 'axios'
 import type {
   YoutubeApiThumbnailsType,
   YoutubeApiVideoType,
@@ -41,6 +42,8 @@ const FEED_CACHE_TIME = 15 * 60 * 1000
 const LIVES_LOCK = 'youtubeLives'
 // Upcoming lives this late are usually abandoned schedules or permanent waiting rooms
 const UPCOMING_LATE_LIMIT = 24 * 60 * 60 * 1000
+// The lives feed of a channel is cached with the videos feeds, by this prefix and the channel id
+const LIVES_FEED_KEY = 'lives:'
 
 export type YoutubeLivesFollowed = {
   onlines: StreamItemLiveOnlineType[]
@@ -72,6 +75,12 @@ function youtubeVideoToStreamOnline(value: YoutubeApiVideoType): StreamItemLiveO
     videoId: value.id,
   }
 }
+function scheduledAt(value: YoutubeApiVideoType): moment.Moment {
+  return moment(value.liveStreamingDetails?.scheduledStartTime ?? value.snippet.publishedAt)
+}
+function isLateUpcoming(value: YoutubeApiVideoType): boolean {
+  return moment().diff(scheduledAt(value)) >= UPCOMING_LATE_LIMIT
+}
 function youtubeVideoToStreamUpcoming(value: YoutubeApiVideoType): StreamItemLiveUpcomingType {
   return {
     type: 'youtube',
@@ -80,7 +89,7 @@ function youtubeVideoToStreamUpcoming(value: YoutubeApiVideoType): StreamItemLiv
     login: value.snippet.channelId,
     name: value.snippet.channelTitle,
     title: value.snippet.title,
-    scheduledAt: moment(value.liveStreamingDetails?.scheduledStartTime ?? value.snippet.publishedAt),
+    scheduledAt: scheduledAt(value),
     previewImage: thumbnailUrl(value.snippet.thumbnails),
     verified: false,
     videoId: value.id,
@@ -88,23 +97,20 @@ function youtubeVideoToStreamUpcoming(value: YoutubeApiVideoType): StreamItemLiv
 }
 
 /**
- * Only one item for each channel, as the list shows channels: the live with more viewers, or else the next upcoming.
+ * Every live of a channel (channels like sports ones stream several at the same time), the one with more viewers
+ * first. Only the next upcoming of a channel that is not live, so a channel with many schedules does not fill the list.
  */
 function videosToLives(videos: YoutubeApiVideoType[]): Omit<YoutubeLivesFollowed, 'missingPermission'> {
-  const onlines = uniqBy(
-    orderBy(
-      videos.filter((value) => value.snippet.liveBroadcastContent === 'live').map(youtubeVideoToStreamOnline),
-      [(value) => value.viewerCount ?? 0],
-      ['desc']
-    ),
-    'id'
+  const onlines = orderBy(
+    videos.filter((value) => value.snippet.liveBroadcastContent === 'live').map(youtubeVideoToStreamOnline),
+    [(value) => value.viewerCount ?? 0],
+    ['desc']
   )
   const upcomings = uniqBy(
     orderBy(
       videos
-        .filter((value) => value.snippet.liveBroadcastContent === 'upcoming')
+        .filter((value) => value.snippet.liveBroadcastContent === 'upcoming' && !isLateUpcoming(value))
         .map(youtubeVideoToStreamUpcoming)
-        .filter((value) => moment().diff(value.scheduledAt) < UPCOMING_LATE_LIMIT)
         .filter((value) => !onlines.some((online) => online.id === value.id)),
       [(value) => value.scheduledAt.valueOf()],
       ['asc']
@@ -232,18 +238,35 @@ const YoutubeBusiness = {
     const recent = (entries: YoutubeFeedEntryType[]) =>
       entries.filter((value) => now - Date.parse(value.published) < FEED_WINDOW)
 
+    async function readFeed(
+      key: string,
+      fetchFeed: () => Promise<YoutubeFeedType>,
+      filter: (entries: YoutubeFeedEntryType[]) => YoutubeFeedEntryType[]
+    ): Promise<[string, YoutubeFeedType]> {
+      const cached = cache[key] ?? { expiresAt: 0, entries: [] }
+      if (cached.expiresAt > now) return [key, { ...cached, entries: filter(cached.entries) }]
+      try {
+        const { expiresAt, entries } = await fetchFeed()
+        return [key, { expiresAt: Math.min(expiresAt, now + FEED_CACHE_TIME), entries: filter(entries) }]
+      } catch (e) {
+        // Most channels never had a live, their lives feed is missing and must not be requested every time
+        if (key.startsWith(LIVES_FEED_KEY) && isAxiosError(e) && e.response?.status === HttpStatusCode.NotFound)
+          return [key, { expiresAt: now + FEED_CACHE_TIME, entries: [] }]
+        // A failed feed (like a deleted channel) must not hide the lives of the other channels
+        return [key, { expiresAt: 0, entries: filter(cached.entries) }]
+      }
+    }
+
+    // Every live of the lives feed is checked, however old: 24/7 lives and lives scheduled weeks before
     const feeds = await Promise.all(
-      channelIds.map(async (channelId): Promise<[string, YoutubeFeedType]> => {
-        const cached = cache[channelId] ?? { expiresAt: 0, entries: [] }
-        if (cached.expiresAt > now) return [channelId, { ...cached, entries: recent(cached.entries) }]
-        try {
-          const { expiresAt, entries } = await YoutubeApi.feeds.videos(channelId)
-          return [channelId, { expiresAt: Math.min(expiresAt, now + FEED_CACHE_TIME), entries: recent(entries) }]
-        } catch {
-          // A failed feed (like a deleted channel) must not hide the lives of the other channels
-          return [channelId, { expiresAt: 0, entries: recent(cached.entries) }]
-        }
-      })
+      channelIds.flatMap((channelId) => [
+        readFeed(channelId, () => YoutubeApi.feeds.videos(channelId), recent),
+        readFeed(
+          `${LIVES_FEED_KEY}${channelId}`,
+          () => YoutubeApi.feeds.lives(channelId),
+          (entries) => entries
+        ),
+      ])
     )
 
     const newCache: YoutubeFeedsCacheStore = { accountId, feeds: Object.fromEntries(feeds) }
@@ -265,28 +288,26 @@ const YoutubeBusiness = {
     const now = Date.now()
     const entries = await this.fetchFeedEntries(accountId, channelIds)
 
-    const finished = pickBy(cache.finished, (published) => now - published < FEED_WINDOW)
     const entryIds = uniq(entries.map((value) => value.videoId))
-    // A feed that fails for a moment, or a live pushed out of the feed by new uploads, would end the live and notify it
+    const entryIdSet = new Set(entryIds)
+    // The lives feed keeps old ended lives, they stay finished while they are in a feed
+    const finished = pickBy(cache.finished, (_checkedAt, id) => entryIdSet.has(id))
+    // A feed that fails for a moment, or a live pushed out of the feeds by new ones, would end the live and notify it
     // again when it comes back, so the lives of the last fetch are checked until they end
     const carried = cache.videos.filter(
       (value) =>
-        value.snippet.liveBroadcastContent === 'live' &&
+        (value.snippet.liveBroadcastContent === 'live' ||
+          (value.snippet.liveBroadcastContent === 'upcoming' && !isLateUpcoming(value))) &&
         channelIds.includes(value.snippet.channelId) &&
-        !entryIds.includes(value.id)
+        !entryIdSet.has(value.id)
     )
     const ids = [...entryIds, ...carried.map((value) => value.id)].filter((id) => !(id in finished))
     const videos = ids.length ? await YoutubeApi.videos.videosByIds(token, ids) : []
 
-    const published = [
-      ...entries.map((value) => ({ id: value.videoId, published: Date.parse(value.published) })),
-      ...carried.map((value) => ({ id: value.id, published: Date.parse(value.snippet.publishedAt) })),
-    ]
-    for (const item of published) {
-      if (item.id in finished) continue
-      const video = videos.find((value) => value.id === item.id)
+    for (const id of ids) {
+      const video = videos.find((value) => value.id === id)
       // Missing videos are private or deleted
-      if (!video || video.snippet.liveBroadcastContent === 'none') finished[item.id] = item.published
+      if (!video || video.snippet.liveBroadcastContent === 'none') finished[id] = now
     }
 
     const lives = videos.filter((value) => value.snippet.liveBroadcastContent !== 'none')
