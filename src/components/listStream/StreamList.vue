@@ -6,7 +6,12 @@ import type {
   StreamItemType,
   StreamItemVideoType,
 } from '@/components/listStream/types/streamItemType'
-import { isContentStream, isStream } from '@/components/listStream/types/streamItemType'
+import {
+  isContentStream,
+  isSameStreamItem,
+  isStream,
+  streamItemKey,
+} from '@/components/listStream/types/streamItemType'
 import { browser } from 'wxt/browser'
 import { streamItemProfileUrl } from '@/utils/util'
 import AppBusiness from '@/services/business/appBusiness'
@@ -55,10 +60,6 @@ const hasMoreItems = computed(() => {
   return false
 })
 
-function equals(a: StreamItemType, b: StreamItemType) {
-  return a.type === b.type && a.id === b.id
-}
-
 function itemClick(value: { item: StreamItemType; middle?: boolean }): void {
   if (detailItem.value) return void (detailItem.value = undefined)
   if (isStream(value.item))
@@ -70,8 +71,8 @@ watch(
   () => props.items,
   (items, oldItems) => {
     // Only the list that shows the detail item follows it, the other lists (like other groups) leave it alone
-    if (!detailItem.value || !oldItems.some((value) => equals(value, detailItem.value!))) return
-    detailItem.value = items.find((value) => equals(value, detailItem.value!))
+    if (!detailItem.value || !oldItems.some((value) => isSameStreamItem(value, detailItem.value!))) return
+    detailItem.value = items.find((value) => isSameStreamItem(value, detailItem.value!))
   }
 )
 
@@ -168,22 +169,23 @@ async function fetchClips() {
 }
 
 function showItem(item: StreamItemType) {
-  return !detailItem.value || equals(detailItem.value, item)
+  return !detailItem.value || isSameStreamItem(detailItem.value, item)
 }
 
+// The dialogs work on the channel of the item
 function showCategoryNotificationDialog(item: StreamItemLiveType) {
-  streamCategoryNotification.value = props.streams?.find((value) => equals(value, item))
+  streamCategoryNotification.value = props.streams?.find((value) => value.type === item.type && value.id === item.id)
 }
 
 function showGroupStreamDialog(item: StreamItemLiveType) {
-  streamGroupStream.value = props.streams?.find((value) => equals(value, item))
+  streamGroupStream.value = props.streams?.find((value) => value.type === item.type && value.id === item.id)
 }
 </script>
 
 <template>
   <div class="d-flex flex-column flex-grow-1">
     <v-list v-if="props.items.length" :accesskey="detailItem ? undefined : 'l'" class="bg-transparent py-0">
-      <template v-for="(item, idx) in props.items" :key="`${keyListItem}:${item.type}:${item.id}`">
+      <template v-for="(item, idx) in props.items" :key="`${keyListItem}:${streamItemKey(item)}`">
         <StreamListItem
           v-show="showItem(item)"
           v-model:detail-item="detailItem"

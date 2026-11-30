@@ -16,7 +16,7 @@ import type {
   StreamItemLiveType,
   StreamItemType,
 } from '@/components/listStream/types/streamItemType'
-import { isOnlineStream, isStream } from '@/components/listStream/types/streamItemType'
+import { isOnlineStream, isStream, streamItemKey } from '@/components/listStream/types/streamItemType'
 import { includeUtil, streamItemProfileUrl } from '@/utils/util'
 import { closeQuickDialog } from '@/utils/quickDialog'
 import StreamListItem from '@/components/listStream/StreamListItem.vue'
@@ -54,7 +54,7 @@ const showOfflines = computed(() => !!filter.value || onlyFavorites.value || sys
 const items = computed<StreamItemLiveType[]>(() => {
   let values: StreamItemLiveType[] = uniqBy(
     [...onlines.value, ...upcomings.value, ...(showOfflines.value ? offlines.value : [])],
-    (value) => `${value.type}:${value.id}`
+    streamItemKey
   ).filter((value) => !isHiddenByType(value, !!filter.value))
 
   if (onlyFavorites.value) values = values.filter(isFavorite)
@@ -232,7 +232,7 @@ function onListKeydownCapture(event: KeyboardEvent) {
           </template>
           <div ref="listRef" class="d-flex flex-column flex-grow-1" @keydown.capture="onListKeydownCapture">
             <v-list v-if="items.length" class="bg-transparent py-0">
-              <template v-for="(item, idx) in items" :key="`${item.type}:${item.id}`">
+              <template v-for="(item, idx) in items" :key="streamItemKey(item)">
                 <StreamListItem disable-context-menu :dump="dump" :item="item" @item-click="openItem" />
                 <v-divider v-if="idx !== items.length - 1" />
               </template>

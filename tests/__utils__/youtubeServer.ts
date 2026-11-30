@@ -95,6 +95,8 @@ export type YoutubeServerData = {
   subscriptions?: YoutubeApiSubscriptionType[]
   // Feed entries by channel id, a channel without an entry answers 404 like a deleted channel
   feeds?: Record<string, YoutubeFeedEntry[]>
+  // Lives feed entries by channel id, a channel without an entry answers 404 like one that never had a live
+  livesFeeds?: Record<string, YoutubeFeedEntry[]>
   // Expires header of the feeds, always fetched again without it
   feedsExpireAt?: number
   videos?: YoutubeApiVideoType[]
@@ -133,8 +135,9 @@ export function youtubeServer(initial?: YoutubeServerData, http = mockHttp()) {
         : { data: { accessToken: 'renewed-token', expiresIn: 3599 } }
     )
     .get(YOUTUBE_FEED_URL, (request) => {
-      const channelId = request.query.get('channel_id') || ''
-      const entries = data.feeds?.[channelId]
+      const playlistId = request.query.get('playlist_id')
+      const channelId = playlistId ? playlistId.replace(/^UULV/, 'UC') : request.query.get('channel_id') || ''
+      const entries = playlistId ? data.livesFeeds?.[channelId] : data.feeds?.[channelId]
       if (!entries) return { status: 404, text: 'Not found' }
       const headers = data.feedsExpireAt ? { expires: new Date(data.feedsExpireAt).toUTCString() } : undefined
       return { text: youtubeFeedXml(channelId, entries), headers }
@@ -145,7 +148,8 @@ export function youtubeServer(initial?: YoutubeServerData, http = mockHttp()) {
     http,
     data,
     videoRequests: () => requestsTo(`${YOUTUBE_API_URL}/videos`),
-    feedRequests: () => requestsTo(YOUTUBE_FEED_URL),
+    feedRequests: () => requestsTo(YOUTUBE_FEED_URL).filter((request) => request.query.has('channel_id')),
+    livesFeedRequests: () => requestsTo(YOUTUBE_FEED_URL).filter((request) => request.query.has('playlist_id')),
     subscriptionRequests: () => requestsTo(`${YOUTUBE_API_URL}/subscriptions`),
     refreshRequests: () => requestsTo(`${YOUTUBE_BACK_URL}/refresh`),
   }

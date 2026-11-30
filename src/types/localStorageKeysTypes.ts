@@ -18,13 +18,14 @@ export type YoutubeLivesCacheStore = {
   fetchedAt?: number
   // Live and upcoming videos of the last fetch
   videos: YoutubeApiVideoType[]
-  // Videos that will never be live (normal videos and ended lives) by id, with the published epoch to expire them
+  // Videos that will never be live (normal videos and ended lives) by id, with the epoch they were checked. Kept while
+  // they are in a feed
   finished: Record<string, number>
 }
 
 export type YoutubeFeedsCacheStore = {
   accountId: string
-  // By channel id, with only the recent entries
+  // By channel id with only the recent entries, and the lives feeds by `lives:` and the channel id with all of them
   feeds: Record<string, YoutubeFeedType>
 }
 

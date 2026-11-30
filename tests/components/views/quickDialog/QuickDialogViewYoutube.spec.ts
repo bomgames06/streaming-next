@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { StreamItemLiveOnlineType } from '@/components/listStream/types/streamItemType'
 import moment from 'moment'
 import { flushPromises } from '@vue/test-utils'
 import { browser } from 'wxt/browser'
@@ -43,14 +44,18 @@ const youtubeData: YoutubeServerData = {
   ],
 }
 
-async function mountView(options?: { state?: Record<string, unknown>; feedsAllowed?: boolean }) {
+async function mountView(options?: {
+  state?: Record<string, unknown>
+  feedsAllowed?: boolean
+  youtube?: YoutubeServerData
+}) {
   vi.spyOn(browser.permissions, 'contains').mockResolvedValue((options?.feedsAllowed ?? true) as never)
   const twitch = twitchServer({
     followedStreams: [apiStream({ user_id: '1', user_login: 'alpha', user_name: 'Alpha', viewer_count: 10 })],
     followedChannels: [apiFollowed({ broadcaster_id: '1' })],
     users: [apiUser({ id: '1', login: 'alpha', display_name: 'Alpha' })],
   })
-  youtubeServer(youtubeData, twitch.http)
+  youtubeServer({ ...youtubeData, ...options?.youtube }, twitch.http)
   const result = mountWithStore(QuickDialogView, {
     state: { accounts: { twitch: account(), youtube: youtubeAccount() }, ...options?.state },
   })
@@ -70,6 +75,29 @@ describe('QuickDialogView.vue with YouTube', () => {
     const filter = wrapper.find('#quick-dialog-filter')
     await filter.setValue('xra')
     expect(names(wrapper)).toStrictEqual(['Xray'])
+  })
+  it('List every live of a channel streaming more than one at the same time', async () => {
+    const { wrapper } = await mountView({
+      youtube: {
+        feeds: { ...youtubeData.feeds, UCy: [...youtubeData.feeds!.UCy, { videoId: 'y2', published: hoursAgo(1) }] },
+        videos: [
+          ...youtubeData.videos!,
+          apiYoutubeVideo('y2', 'UCy', {
+            liveBroadcastContent: 'live',
+            channelTitle: 'Yankee',
+            liveStreamingDetails: { actualStartTime: hoursAgo(1), concurrentViewers: '300' },
+          }),
+        ],
+      },
+    })
+
+    expect(names(wrapper)).toStrictEqual(['Alpha', 'Yankee', 'Yankee', 'Zulu'])
+    expect(
+      wrapper
+        .findAllComponents(StreamListItem)
+        .filter((item) => item.props('item').name === 'Yankee')
+        .map((item) => (item.props('item') as StreamItemLiveOnlineType).videoId)
+    ).toStrictEqual(['y1', 'y2'])
   })
   it('Share the scheduled and platform filters with the streams view', async () => {
     const { wrapper, system } = await mountView()

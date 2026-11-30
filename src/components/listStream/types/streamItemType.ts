@@ -94,3 +94,16 @@ export const isStream = (item: StreamItemType): item is StreamItemLiveType =>
   item.status === 'online' || item.status === 'upcoming' || item.status === 'offline' || item.status === 'stream'
 export const isContentStream = (item: StreamItemType): item is StreamItemVideoType | StreamItemClipType =>
   item.status === 'video' || item.status === 'clip'
+
+/** Identifies a list item, a YouTube channel can have more than one live at the same time */
+export function streamItemKey(item: StreamItemType): string {
+  const videoId = item.status === 'online' || item.status === 'upcoming' ? item.videoId : undefined
+  return videoId ? `${item.type}:${item.id}:${videoId}` : `${item.type}:${item.id}`
+}
+export function isSameStreamItem(a: StreamItemType, b: StreamItemType): boolean {
+  return streamItemKey(a) === streamItemKey(b)
+}
+/** The badge counts channels, not lives */
+export function countLiveChannels(onlines: StreamItemLiveOnlineType[]): number {
+  return new Set(onlines.map((value) => `${value.type}:${value.id}`)).size
+}

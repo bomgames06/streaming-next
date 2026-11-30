@@ -33,7 +33,7 @@ async function livesCache(): Promise<YoutubeLivesCacheStore | undefined> {
 /**
  * - A: live a1 and a normal video a2, plus a3 published before the feed window
  * - B: two upcoming lives, only the next one is listed
- * - C: two lives at the same time (the one with more viewers is listed) and an upcoming one hidden by the live
+ * - C: two lives at the same time (both listed, more viewers first) and an upcoming one hidden by the lives
  * - D: deleted channel, its feed fails
  * - E: upcoming live way behind schedule and a private video missing from the API
  */
@@ -201,7 +201,7 @@ describe('YoutubeBusiness', () => {
     })
     expect(http.requests).toHaveLength(0)
   })
-  it('Classify the recent videos of the feeds, one item for each channel', async () => {
+  it('Classify the recent videos of the feeds, every live and one upcoming for each channel', async () => {
     const { videoRequests, feedRequests } = youtubeServer(livesData)
     allowFeeds()
 
@@ -211,6 +211,7 @@ describe('YoutubeBusiness', () => {
     expect(result.onlines.map((item) => [item.id, item.videoId])).toStrictEqual([
       ['A', 'a1'],
       ['C', 'c2'],
+      ['C', 'c1'],
     ])
     expect(result.onlines[0]).toMatchObject({
       type: 'youtube',
@@ -297,9 +298,9 @@ describe('YoutubeBusiness', () => {
     ])
 
     expect(request).toHaveBeenCalledTimes(3)
-    expect(popup.onlines.map((item) => item.videoId)).toStrictEqual(['a1', 'c2'])
+    expect(popup.onlines.map((item) => item.videoId)).toStrictEqual(['a1', 'c2', 'c1'])
     for (const lives of [background, refresh])
-      expect(lives.onlines.map((item) => item.videoId)).toStrictEqual(['a1', 'c2'])
+      expect(lives.onlines.map((item) => item.videoId)).toStrictEqual(['a1', 'c2', 'c1'])
     expect(feedRequests()).toHaveLength(channels.length)
     expect(videoRequests()).toHaveLength(1)
 
@@ -421,6 +422,111 @@ describe('YoutubeBusiness', () => {
     expect(Object.keys((await livesCache())!.finished)).toStrictEqual(['a1'])
     await YoutubeBusiness.getLivesFollowed('token', 'UCme', ['A'], true)
     expect(videoRequests()).toHaveLength(3)
+  })
+  it('Find the lives published long before from the lives feed of the channel', async () => {
+    // Lives scheduled 10 days before, out of the feed window, and a 24/7 live already pushed out of the videos feed
+    const { videoRequests, livesFeedRequests, data } = youtubeServer({
+      feeds: {
+        UCcaze: [
+          { videoId: 'match1', published: hoursAgo(10 * 24) },
+          { videoId: 'match2', published: hoursAgo(10 * 24) },
+          { videoId: 'clip', published: hoursAgo(1) },
+        ],
+        UCnone: [{ videoId: 'n1', published: hoursAgo(1) }],
+      },
+      livesFeeds: {
+        UCcaze: [
+          { videoId: 'match1', published: hoursAgo(10 * 24) },
+          { videoId: 'match2', published: hoursAgo(10 * 24) },
+          { videoId: 'radio', published: hoursAgo(60 * 24) },
+          { videoId: 'ended', published: hoursAgo(30 * 24) },
+        ],
+      },
+      videos: [
+        apiYoutubeVideo('match1', 'UCcaze', {
+          liveBroadcastContent: 'live',
+          liveStreamingDetails: { concurrentViewers: '201000' },
+        }),
+        apiYoutubeVideo('match2', 'UCcaze', {
+          liveBroadcastContent: 'live',
+          liveStreamingDetails: { concurrentViewers: '56000' },
+        }),
+        apiYoutubeVideo('radio', 'UCcaze', {
+          liveBroadcastContent: 'live',
+          liveStreamingDetails: { concurrentViewers: '2400' },
+        }),
+        apiYoutubeVideo('clip', 'UCcaze'),
+        apiYoutubeVideo('ended', 'UCcaze'),
+        apiYoutubeVideo('n1', 'UCnone'),
+      ],
+    })
+    allowFeeds()
+
+    const result = await YoutubeBusiness.getLivesFollowed('token', 'UCme', ['UCcaze', 'UCnone'])
+    expect(result.onlines.map((item) => [item.id, item.videoId])).toStrictEqual([
+      ['UCcaze', 'match1'],
+      ['UCcaze', 'match2'],
+      ['UCcaze', 'radio'],
+    ])
+    expect(livesFeedRequests().map((request) => request.query.get('playlist_id'))).toStrictEqual([
+      'UULVcaze',
+      'UULVnone',
+    ])
+    expect(videoRequests()[0].query.get('id')!.split(',').sort()).toStrictEqual(
+      ['clip', 'ended', 'match1', 'match2', 'n1', 'radio'].sort()
+    )
+
+    // One of the lives ended, the other ones are still listed
+    data.videos![0] = apiYoutubeVideo('match1', 'UCcaze')
+    const next = await YoutubeBusiness.getLivesFollowed('token', 'UCme', ['UCcaze', 'UCnone'], true)
+    expect(next.onlines.map((item) => item.videoId)).toStrictEqual(['match2', 'radio'])
+    // The old finished videos are kept while they are in a feed, so they are not checked again
+    expect(videoRequests()[1].query.get('id')!.split(',').sort()).toStrictEqual(['match1', 'match2', 'radio'])
+    // A channel that never had a live is not asked for its lives feed again for a while
+    expect(livesFeedRequests().filter((request) => request.query.get('playlist_id') === 'UULVnone')).toHaveLength(1)
+    expect(livesFeedRequests().filter((request) => request.query.get('playlist_id') === 'UULVcaze')).toHaveLength(2)
+  })
+  it('Keep checking the upcoming lives missing from the feeds until they start', async () => {
+    const { videoRequests, data } = youtubeServer({
+      feeds: {
+        A: [
+          { videoId: 'a1', published: hoursAgo(6 * 24) },
+          { videoId: 'a2', published: hoursAgo(6 * 24) },
+        ],
+      },
+      videos: [
+        apiYoutubeVideo('a1', 'A', {
+          liveBroadcastContent: 'upcoming',
+          liveStreamingDetails: { scheduledStartTime: hoursFromNow(30) },
+        }),
+        apiYoutubeVideo('a2', 'A', {
+          liveBroadcastContent: 'upcoming',
+          liveStreamingDetails: { scheduledStartTime: hoursFromNow(40) },
+        }),
+      ],
+    })
+    allowFeeds()
+
+    const first = await YoutubeBusiness.getLivesFollowed('token', 'UCme', ['A'])
+    expect(first.upcomings.map((item) => item.videoId)).toStrictEqual(['a1'])
+
+    // Out of the feed window before they start, a1 starts and a2 is abandoned way behind schedule
+    data.feeds = { A: [] }
+    data.videos = [
+      apiYoutubeVideo('a1', 'A', { liveBroadcastContent: 'live' }),
+      apiYoutubeVideo('a2', 'A', {
+        liveBroadcastContent: 'upcoming',
+        liveStreamingDetails: { scheduledStartTime: hoursAgo(48) },
+      }),
+    ]
+    const started = await YoutubeBusiness.getLivesFollowed('token', 'UCme', ['A'], true)
+    expect(started.onlines.map((item) => item.videoId)).toStrictEqual(['a1'])
+    expect(started.upcomings).toStrictEqual([])
+    expect(videoRequests()[1].query.get('id')!.split(',').sort()).toStrictEqual(['a1', 'a2'])
+
+    // The abandoned upcoming is not checked anymore
+    await YoutubeBusiness.getLivesFollowed('token', 'UCme', ['A'], true)
+    expect(videoRequests()[2].query.get('id')).toBe('a1')
   })
   it('Check the videos in requests of 50 ids', async () => {
     const entries = Array.from({ length: 15 }, (_, index) => ({ videoId: `v${index}`, published: hoursAgo(1) }))

@@ -98,6 +98,17 @@ describe('fetchStreamBackground with YouTube', () => {
     expect(notificationHandlerMock).toHaveBeenLastCalledWith([twitchOnline, youtubeOnline], { streams: youtubeStreams })
     expect(renewMock).not.toHaveBeenCalled()
   })
+  it('Count the channels, not the lives, when a channel streams more than one live', async () => {
+    await fetchWith({ twitch: account(), youtube: youtubeAccount() })
+    const secondLive = onlineItem({ type: 'youtube', id: 'UCy', videoId: 'y2' })
+    livesMock.mockResolvedValue({ onlines: [youtubeOnline, secondLive], upcomings: [], missingPermission: false })
+    await run()
+
+    expect(countHandlerMock).toHaveBeenLastCalledWith(expect.anything(), 2)
+    expect(notificationHandlerMock).toHaveBeenLastCalledWith([twitchOnline, youtubeOnline, secondLive], {
+      streams: youtubeStreams,
+    })
+  })
   it('Renew the expired token with the refresh token before fetching', async () => {
     await fetchWith({ youtube: youtubeAccount({ expiresAt: Date.now() - 1000, refreshToken: 'refresh-token' }) })
     const expiresAt = Date.now() + 55 * 60 * 1000

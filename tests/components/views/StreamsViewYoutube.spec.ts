@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import type { StreamItemLiveOnlineType } from '@/components/listStream/types/streamItemType'
 import moment from 'moment'
 import { flushPromises } from '@vue/test-utils'
 import { browser } from 'wxt/browser'
@@ -100,6 +101,39 @@ describe('StreamsView.vue with YouTube', () => {
     // The channels without live are offlines, the scheduled ones are not
     await wrapper.find('button[aria-label="Offlines"]').trigger('click')
     expect(names(wrapper)).toStrictEqual(['Alpha', 'Yankee', 'Zulu', 'Charlie', 'Xray'])
+  })
+  it('List every live of a channel streaming more than one at the same time', async () => {
+    const sendMessage = vi.spyOn(browser.runtime, 'sendMessage')
+    const { wrapper } = await mountView({
+      youtube: {
+        feeds: { ...youtubeData.feeds, UCy: [...youtubeData.feeds!.UCy, { videoId: 'y2', published: hoursAgo(1) }] },
+        videos: [
+          ...youtubeData.videos!,
+          apiYoutubeVideo('y2', 'UCy', {
+            liveBroadcastContent: 'live',
+            channelTitle: 'Yankee',
+            title: 'Yankee second live',
+            liveStreamingDetails: { actualStartTime: hoursAgo(1), concurrentViewers: '300' },
+          }),
+        ],
+      },
+    })
+
+    expect(names(wrapper)).toStrictEqual(['Alpha', 'Yankee', 'Yankee', 'Zulu'])
+    const yankees = wrapper.findAllComponents(StreamListItem).filter((item) => item.props('item').name === 'Yankee')
+    expect(yankees.map((item) => (item.props('item') as StreamItemLiveOnlineType).videoId)).toStrictEqual(['y1', 'y2'])
+    expect(wrapper.text()).toContain('Yankee second live')
+    // The badge counts the channels
+    expect(sendMessage).toHaveBeenCalledWith({ type: 'setCountBadge', count: 2 })
+
+    // The context menu opens only on the live clicked
+    await yankees[1].find('.v-list-item').trigger('contextmenu')
+    await settle()
+    expect(document.body.querySelectorAll('.v-menu .v-list')).toHaveLength(1)
+
+    // Offline only when no live of the channel is left
+    await wrapper.find('button[aria-label="Offlines"]').trigger('click')
+    expect(names(wrapper)).toStrictEqual(['Alpha', 'Yankee', 'Yankee', 'Zulu', 'Charlie', 'Xray'])
   })
   it('Hide the scheduled lives unless filtering by name', async () => {
     const { wrapper, system } = await mountView()
