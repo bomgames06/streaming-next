@@ -399,7 +399,7 @@ async function fetchStreamsTwitch(): Promise<void> {
       <v-divider />
       <v-alert
         v-if="youtubeMissingPermission"
-        class="rounded-0"
+        class="flex-0-0 rounded-0"
         density="compact"
         :icon="mdiYoutube"
         :text="t('streamsView.youtubePermission')"

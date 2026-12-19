@@ -269,6 +269,12 @@ describe('StreamsView.vue with YouTube', () => {
     expect(wrapper.text()).not.toContain('Allow access to the YouTube feeds')
     expect(http.requests.some((request) => request.url.endsWith('/videos.xml'))).toBe(true)
   })
+  it('Keep the feed permission alert at its own height', async () => {
+    const { wrapper } = await mountView({ feedsAllowed: false })
+
+    // v-alert is flex: 1 1, it would grow or be squeezed by the list below it
+    expect(wrapper.find('.v-alert').classes()).toContain('flex-0-0')
+  })
   it('Use the lives cache on mount and skip it on refresh', async () => {
     const { feedRequests, videoRequests, data, wrapper } = await mountView()
     expect(feedRequests()).toHaveLength(3)

@@ -151,4 +151,10 @@ describe('QuickDialogView.vue with YouTube', () => {
 
     expect(names(wrapper)).toStrictEqual(['Alpha', 'Yankee', 'Zulu'])
   })
+  it('Keep the feed permission alert at its own height', async () => {
+    const { wrapper } = await mountView({ feedsAllowed: false })
+
+    // v-alert is flex: 1 1, it would grow or be squeezed by the list below it
+    expect(wrapper.find('.v-alert').classes()).toContain('flex-0-0')
+  })
 })
